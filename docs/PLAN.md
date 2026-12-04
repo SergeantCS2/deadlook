@@ -1,6 +1,6 @@
 # Deadlook: plan (draft v1)
 
-Status: **draft, partly decided.** Research lives in `docs/research/`. Labels: PROVEN / INFERRED / UNKNOWN.
+Status: **decided for v1 scaffolding.** Research lives in `docs/research/`. Labels: PROVEN / INFERRED / UNKNOWN.
 
 ## TLDR
 
@@ -28,7 +28,15 @@ Status: **draft, partly decided.** Research lives in `docs/research/`. Labels: P
 | 2026-12-04 | **Scouting:** show teammate/opponent data "as much as is available, as much as we can gather safely". Benchmark against competitors, fill their gaps, respect opt-outs. |
 | 2026-12-04 | **Hosting:** self-hosted on Linux. |
 | 2026-12-04 | **Tooling:** GitHub Issues as the issue tracker; agent config in `CLAUDE.md`. |
-| pending | Stack (see §2). |
+| 2026-12-04 | **Stack:** Next.js (App Router, standalone Docker) + TypeScript + Tailwind, Postgres + Valkey/Redis, Caddy. Resolver and data client stay framework-free. |
+| 2026-12-04 | **v1 scope:** as much as possible, barebones-but-working before polish. No deadline. Includes search, profile, match, scouting, **leaderboards, hero tier lists, builds, live games**. |
+| 2026-12-04 | **Rank:** Valve badge only (plus per-match delta and history). No custom MMR estimate in v1. |
+| 2026-12-04 | **Monetisation:** none for now. |
+| 2026-12-04 | **Name:** keep "Deadlook". Mitigate with a distinct wordmark, a footer disclaimer, and never saying "official". |
+| 2026-12-04 | **Theme:** balanced. Deco frames, palette and type, with signature motifs (case-file match, tarot heroes). Data stays scannable. Applied after barebones v1. |
+| 2026-12-04 | **Keys:** both a deadlock-api key and a Steam Web API key will come later as secrets (`DEADLOCK_API_KEY`, `STEAM_WEB_API_KEY`). Everything must work keyless: deadlock-api without a key, Steam XML fallback for vanity URLs. |
+| 2026-12-04 | **Database:** Postgres from day one, with a **demand-driven storage policy** (§6) to avoid bloat. |
+| 2026-12-04 | **Next step:** scaffold + TDD resolver + deadlock-api client + barebones profile. |
 
 ## 1. What we can and can't do
 
@@ -109,22 +117,26 @@ The shared baseline whichever framework wins: TypeScript, Tailwind, a Postgres +
 - Discord bot
 - extension
 
-## 6. Open questions
+## 6. Storage policy (anti-bloat)
+
+Principle: **store only what someone asked for. deadlock-api stays the system of record.** We are a cache plus an archive for *searched* players, not a mirror of 15M profiles.
+
+| Data | Stored when | Kept | Size estimate (INFERRED) |
+|---|---|---|---|
+| Resolver cache (vanity → accountId) | On lookup | 30 days since last hit | Tiny |
+| `players` row (accountId, name, avatar, last_seen, last_viewed) | Profile viewed | Evicted after N days unviewed (e.g. 90) unless "tracked" | ~200 B each |
+| `rank_snapshots` (accountId, badge, ts) | Profile viewed or refreshed; tracked players polled daily | Forever, deduped (write only on change) | ~40 B each |
+| `player_matches` summary rows (KDA, hero, result, badge) | Fetched for a viewed player | Forever for tracked players. Otherwise evicted with the player | ~150 B each → 1k players × 500 matches ≈ 75 MB |
+| Full match metadata (scoreboard, builds) | **Not stored.** Fetched on demand and cached in Valkey with a TTL | Hours | Valkey memory cap with LRU eviction |
+| Analytics, tier lists, leaderboards | Never in Postgres | Valkey TTL 10–60 min | Small |
+
+- **"Tracked"** means a player looked up at least K times, or (later) a claimed profile.
+- **Opt-outs:** a 403 from deadlock-api means we purge any stored data for that account.
+- **Ops:** monitor disk with a nightly eviction job and a hard row cap.
+
+## 7. Open questions
 
 **Product**
-1. Must-haves for v1 beyond search, profile, match and scouting: leaderboards? tier lists? builds?
-2. Should we show our own MMR estimate, or only Valve's badge?
-3. Monetisation: none, ads, Patreon, or premium? (This affects how safe it is to use Valve assets.)
-4. Do you want a deeper scouting benchmark? Several competitor sites blocked our fetches (`research/03`). A manual look, or screenshots from you, would fill those gaps.
+1. Do you want a deeper scouting benchmark? Several competitor sites blocked our fetches (`research/03`). A manual look, or screenshots from you, would fill those gaps.
 
-**Brand / legal**
-5. Keep the name "Deadlook" despite the moderate trademark-confusion risk (`research/04`)?
-6. How literal should the theming be: subtle deco accents, or full newspaper/tarot/case-file immersion?
-
-**Tech / ops**
-7. Stack: Next.js, TanStack Start, or another (see §2)?
-8. Will you fund deadlock-api (Patreon or sponsor) for an API key? Can you get a Steam Web API key? (Reportedly needs a non-limited account, i.e. $5 spent; INFERRED.)
-9. Run Postgres snapshots from day one, or start with cache only?
-
-**Process**
-10. Next step: a visual prototype first, or the resolver library (TDD) first?
+2. Storage thresholds: how many days of inactivity before we evict a player (default 90)? How many lookups count as "tracked" (default 3)?
