@@ -48,8 +48,14 @@ export async function searchPlayers(query: string) {
   return api.steamSearch(query, 10);
 }
 
-export async function resolveVanity(vanity: string) {
+/** Vanity names are case-insensitive: normalise before the cache key is formed. */
+export function resolveVanity(vanity: string) {
+  return resolveVanityCached(vanity.toLowerCase());
+}
+
+async function resolveVanityCached(vanity: string) {
   "use cache";
   cacheLife("days");
-  return resolveVanityRaw(vanity.toLowerCase(), { steamWebApiKey: config.steamWebApiKey });
+  // Throws on transport errors, so only real answers (id or "doesn't exist") are cached.
+  return resolveVanityRaw(vanity, { steamWebApiKey: config.steamWebApiKey });
 }

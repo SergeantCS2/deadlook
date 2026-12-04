@@ -67,7 +67,7 @@ const outOfRange: ParsedSteamInput = { kind: "invalid", reason: "out-of-range" }
 // steamcommunity.com, lookalike/TLD-swap domains, or our own paste-path (<site>/steamcommunity.com/...).
 const PROFILES_RE = /(?:^|\/)profiles\/(\d{17})(?:[/?#]|$)/i;
 const VANITY_RE = /(?:^|\/)id\/([A-Za-z0-9_-]{2,32})(?:[/?#]|$)/i;
-const INVITE_RE = /(?:s\.team\/p|(?:^|\/)user)\/([a-z]{1,4}-?[a-z]{1,4})(?:[/?#]|$)/i;
+const INVITE_RE = /(?:s\.team\/p|(?:^|\/)user)\/([a-z]{0,4}-?[a-z]{1,4})(?:[/?#]|$)/i;
 const PROTOCOL_RE = /^steam:\/\/(?:url\/SteamIDPage|friends\/add)\/(\d+)/i;
 const STEAM2_RE = /^STEAM_[0-5]:([01]):(\d{1,10})$/i;
 const STEAM3_RE = /^\[?U:1:(\d{1,10})\]?$/i;

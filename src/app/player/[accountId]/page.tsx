@@ -1,9 +1,10 @@
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { getHeroes, getMatchHistory, getRank, getRanks, getSteamProfile } from "@/lib/data";
 import { DeadlockApiError } from "@/lib/deadlock-api/client";
-import type { PlayerMatchHistoryEntry } from "@/lib/deadlock-api/types";
-import { isValidAccountId, toSteamId64, type AccountId } from "@/lib/steam-id";
+import type { PlayerMatchHistoryEntry, PlayerRank, RankAsset } from "@/lib/deadlock-api/types";
+import { toSteamId64, type AccountId } from "@/lib/steam-id";
+
+// Invalid ids are rejected with a real 404 in src/proxy.ts, before streaming starts.
 
 export default function PlayerPage({ params }: PageProps<"/player/[accountId]">) {
   return (
@@ -13,12 +14,22 @@ export default function PlayerPage({ params }: PageProps<"/player/[accountId]">)
   );
 }
 
-async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params">) {
-  const { accountId: raw } = await params;
-  const accountId = Number(raw);
-  if (!/^\d+$/.test(raw) || !isValidAccountId(accountId)) notFound();
+const isProtected = (r: PromiseSettledResult<unknown>) =>
+  r.status === "rejected" && r.reason instanceof DeadlockApiError && r.reason.isProtected;
 
-  const profile = await getSteamProfile(accountId).catch(() => null);
+async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params">) {
+  const accountId: AccountId = Number((await params).accountId);
+
+  const results = await Promise.allSettled([getSteamProfile(accountId), getRank(accountId), getMatchHistory(accountId)]);
+  // CLAUDE.md: a 403 anywhere means the player opted out. Show nothing about them.
+  if (results.some(isProtected)) {
+    return <p className="text-parchment/60">This player has opted out of public tracking.</p>;
+  }
+  const [profile, rank, history] = results.map((r) => (r.status === "fulfilled" ? r.value : null)) as [
+    Awaited<ReturnType<typeof getSteamProfile>> | null,
+    PlayerRank | null,
+    PlayerMatchHistoryEntry[] | null,
+  ];
 
   return (
     <div className="flex flex-col gap-8">
@@ -35,25 +46,21 @@ async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params
           >
             Steam profile
           </a>
-          <Suspense fallback={<span className="text-sm text-parchment/60">Rank…</span>}>
-            <RankBadge accountId={accountId} />
-          </Suspense>
+          <RankLine rank={rank} ranks={await getRanks().catch(() => [])} />
         </div>
       </section>
 
       <section>
         <h2 className="mb-3 font-display text-xl text-brass">Recent matches</h2>
-        <Suspense fallback={<p className="text-parchment/60">Fetching matches…</p>}>
-          <Matches accountId={accountId} />
-        </Suspense>
+        <Matches history={history} />
       </section>
     </div>
   );
 }
 
-async function RankBadge({ accountId }: { accountId: AccountId }) {
-  const [rank, ranks] = await Promise.all([getRank(accountId).catch(() => null), getRanks().catch(() => [])]);
-  if (!rank || rank.badge === 0) return <span className="text-sm text-parchment/60">Unranked / in placements</span>;
+function RankLine({ rank, ranks }: { rank: PlayerRank | null; ranks: RankAsset[] }) {
+  if (!rank) return <span className="text-sm text-parchment/60">Rank unavailable right now</span>;
+  if (rank.badge === 0) return <span className="text-sm text-parchment/60">Unranked / in placements</span>;
   const tier = ranks.find((r) => r.tier === rank.rank);
   return (
     <span className="text-sm">
@@ -62,33 +69,28 @@ async function RankBadge({ accountId }: { accountId: AccountId }) {
   );
 }
 
-const OUTCOME: Record<number, { label: string; className: string }> = {
-  1: { label: "Win", className: "text-win" },
-  2: { label: "Loss", className: "text-blood" },
+const WIN = 1;
+const LOSS = 2;
+const OUTCOME_LABEL: Record<number, { label: string; className: string }> = {
+  [WIN]: { label: "Win", className: "text-win" },
+  [LOSS]: { label: "Loss", className: "text-blood" },
 };
 
-async function Matches({ accountId }: { accountId: AccountId }) {
-  let matches: PlayerMatchHistoryEntry[];
-  try {
-    matches = await getMatchHistory(accountId);
-  } catch (e) {
-    if (e instanceof DeadlockApiError && e.isProtected) {
-      return <p className="text-parchment/60">This player has opted out of public tracking.</p>;
-    }
-    return <p className="text-blood">Match history is unavailable right now.</p>;
-  }
-  if (matches.length === 0) {
+async function Matches({ history }: { history: PlayerMatchHistoryEntry[] | null }) {
+  if (history === null) return <p className="text-blood">Match history is unavailable right now.</p>;
+  if (history.length === 0) {
     return <p className="text-parchment/60">No matches found yet. Coverage depends on deadlock-api ingestion.</p>;
   }
 
   const heroes = await getHeroes().catch(() => new Map());
-  const recent = matches.slice(0, 20);
-  const wins = matches.filter((m) => m.player_match_outcome === 1).length;
+  const scored = history.filter((m) => m.player_match_outcome === WIN || m.player_match_outcome === LOSS);
+  const wins = scored.filter((m) => m.player_match_outcome === WIN).length;
 
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-parchment/60">
-        {matches.length} matches on record · {Math.round((wins / matches.length) * 100)}% win rate
+        {history.length} matches on record
+        {scored.length > 0 && <> · {Math.round((wins / scored.length) * 100)}% win rate</>}
       </p>
       <table className="w-full text-left text-sm">
         <thead className="text-parchment/50">
@@ -102,8 +104,8 @@ async function Matches({ accountId }: { accountId: AccountId }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-brass/20">
-          {recent.map((m) => {
-            const outcome = OUTCOME[m.player_match_outcome] ?? { label: "—", className: "text-parchment/50" };
+          {history.slice(0, 20).map((m) => {
+            const outcome = OUTCOME_LABEL[m.player_match_outcome] ?? { label: "—", className: "text-parchment/50" };
             return (
               <tr key={m.match_id}>
                 <td className="py-2">{heroes.get(m.hero_id)?.name ?? `Hero ${m.hero_id}`}</td>

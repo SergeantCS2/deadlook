@@ -43,6 +43,11 @@ describe("resolveVanity", () => {
     expect(await resolveVanity("gabelogannewell", { steamWebApiKey: "bad", fetchImpl })).toBe(22202);
   });
 
+  it("throws on rate limiting instead of reporting not-found", async () => {
+    const fetchImpl = fakeFetch({ "steamcommunity.com/id/": () => new Response("slow down", { status: 429 }) });
+    await expect(resolveVanity("realuser", { fetchImpl })).rejects.toThrow(/429/);
+  });
+
   it("returns null for an unknown profile via XML", async () => {
     const fetchImpl = fakeFetch({
       "steamcommunity.com/id/": () =>

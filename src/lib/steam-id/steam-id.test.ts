@@ -40,6 +40,12 @@ describe("conversions", () => {
     expect(decodeInviteCode("HJ-QP")).toBe(GABE_ACCOUNT_ID);
     expect(decodeInviteCode("xx-yy")).toBeNull();
   });
+
+  it("round-trips invite codes for small account ids", () => {
+    for (const a of [1, 15, 16, 255, 22202, 2 ** 32 - 1]) {
+      expect(parseSteamInput(`s.team/p/${encodeInviteCode(a)}`)).toEqual({ kind: "account", accountId: a });
+    }
+  });
 });
 
 describe("parseSteamInput", () => {

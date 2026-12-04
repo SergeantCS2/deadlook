@@ -6,7 +6,7 @@ import type {
   SteamProfile,
 } from "./types";
 
-/** Thrown for deadlock-api errors. `protected` = account opted out (HTTP 403): purge, never display. */
+/** Thrown for deadlock-api errors. `isProtected` = account opted out (HTTP 403): never display (and purge once storage exists). */
 export class DeadlockApiError extends Error {
   constructor(
     readonly status: number,

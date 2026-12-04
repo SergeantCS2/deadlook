@@ -25,6 +25,6 @@ export async function GET(request: NextRequest) {
     case "search":
       return search(parsed.query);
     case "invalid":
-      return to(`/search?q=${encodeURIComponent(q)}&error=${parsed.reason}`);
+      return to(`/search?q=${encodeURIComponent(q)}&error=${parsed.reason}`); // reason is a fixed code
   }
 }

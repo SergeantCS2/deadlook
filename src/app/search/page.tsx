@@ -6,6 +6,11 @@ import { parseSteamInput } from "@/lib/steam-id";
 
 export const metadata = { title: "Search" };
 
+const ERROR_MESSAGES: Record<string, string> = {
+  empty: "Enter a Steam profile link, friend code, SteamID, or name.",
+  "out-of-range": "That number isn't a valid Steam account ID or SteamID64.",
+};
+
 export default function SearchPage({ searchParams }: PageProps<"/search">) {
   return (
     <div className="flex flex-col gap-6">
@@ -19,12 +24,12 @@ export default function SearchPage({ searchParams }: PageProps<"/search">) {
 async function Results({ searchParams }: Pick<PageProps<"/search">, "searchParams">) {
   const params = await searchParams;
   const q = typeof params.q === "string" ? params.q.trim() : "";
-  const error = typeof params.error === "string" ? params.error : null;
+  const error = typeof params.error === "string" ? (ERROR_MESSAGES[params.error] ?? null) : null;
 
   return (
     <>
       <SearchBox defaultValue={q} />
-      {error && <p className="text-blood">That doesn&apos;t look like a valid Steam identifier ({error}).</p>}
+      {error && <p className="text-blood">{error}</p>}
       {q && !error && (
         <Suspense fallback={<p className="text-parchment/60">Searching…</p>}>
           <Candidates q={q} />
