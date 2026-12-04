@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PlayerMatchHistoryEntry, PlayerRank, SteamProfile } from "../deadlock-api/types";
 import type { AccountId } from "../steam-id";
@@ -13,7 +13,16 @@ export const STORAGE_POLICY = {
   trackAtViews: 2,
   /** Repeat views within this window count once (dedupes double renders and refresh spam). */
   viewDedupeMinutes: 30,
+  /** Hard cap on untracked players; beyond it the least recently viewed are evicted first. */
+  maxUntrackedPlayers: Number(process.env.STORAGE_MAX_UNTRACKED_PLAYERS) || 200_000,
 } as const;
+
+export const DAY_MS = 86_400_000;
+
+/** A view only counts if the account plausibly exists (avoids rows for typo'd / bogus ids). */
+export function isWorthStoring(obs: PlayerObservation) {
+  return obs.profile !== null || (obs.history?.length ?? 0) > 0;
+}
 
 export interface PlayerObservation {
   profile: SteamProfile | null;
@@ -32,7 +41,7 @@ export async function recordProfileView(db: Db, accountId: AccountId, obs: Playe
       personaname: obs.profile?.personaname ?? null,
       avatar: obs.profile?.avatarmedium ?? null,
       viewCount: 1,
-      tracked: STORAGE_POLICY.trackAtViews <= 1,
+      tracked: false,
       firstSeenAt: now,
       lastViewedAt: now,
     })
@@ -96,13 +105,25 @@ export async function purgePlayer(db: Db, accountId: AccountId) {
 }
 
 /** Delete untracked players not viewed within the eviction window. Returns the number evicted. */
-export async function evictStalePlayers(db: Db, now = new Date()) {
-  const cutoff = new Date(now.getTime() - STORAGE_POLICY.evictAfterDays * 86_400_000);
-  const deleted = await db
+export async function evictStalePlayers(db: Db, now = new Date(), maxUntracked = STORAGE_POLICY.maxUntrackedPlayers) {
+  const cutoff = new Date(now.getTime() - STORAGE_POLICY.evictAfterDays * DAY_MS);
+  const stale = await db
     .delete(players)
     .where(and(eq(players.tracked, false), lt(players.lastViewedAt, cutoff)))
     .returning({ accountId: players.accountId });
-  return deleted.length;
+
+  // Hard cap: keep only the most recently viewed untracked players.
+  const overCapIds = (
+    await db
+      .select({ accountId: players.accountId })
+      .from(players)
+      .where(eq(players.tracked, false))
+      .orderBy(desc(players.lastViewedAt))
+      .offset(maxUntracked)
+  ).map((r) => r.accountId);
+  if (overCapIds.length) await db.delete(players).where(inArray(players.accountId, overCapIds));
+
+  return stale.length + overCapIds.length;
 }
 
 export async function listTrackedPlayers(db: Db) {

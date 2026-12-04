@@ -7,7 +7,9 @@ services:
     environment:
       DATABASE_URL: postgres://deadlook:${POSTGRES_PASSWORD}@postgres:5432/deadlook
       VALKEY_URL: redis://valkey:6379
-    depends_on: [postgres, valkey]
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_started }
     restart: unless-stopped
 
   # Applies DB migrations on start, then runs the daily eviction + tracked-player snapshot pass.
@@ -19,7 +21,8 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://deadlook:${POSTGRES_PASSWORD}@postgres:5432/deadlook
-    depends_on: [postgres]
+    depends_on:
+      postgres: { condition: service_healthy }
     restart: unless-stopped
 
   postgres:
@@ -29,6 +32,10 @@ services:
       POSTGRES_DB: deadlook
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U deadlook -d deadlook"]
+      interval: 5s
+      retries: 10
     restart: unless-stopped
 
   valkey:

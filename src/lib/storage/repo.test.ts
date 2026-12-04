@@ -6,6 +6,7 @@ import type { PlayerMatchHistoryEntry, PlayerRank } from "../deadlock-api/types"
 import {
   type Db,
   evictStalePlayers,
+  isWorthStoring,
   getRankHistory,
   listTrackedPlayers,
   purgePlayer,
@@ -106,6 +107,24 @@ describe("evictStalePlayers", () => {
     expect(await evictStalePlayers(db, now)).toBe(1);
     expect((await db.select({ id: players.accountId }).from(players)).map((r) => r.id).sort()).toEqual([2, 3]);
     expect(await db.select().from(playerMatches)).toHaveLength(0);
+  });
+});
+
+describe("hard cap", () => {
+  it("evicts the least recently viewed untracked players beyond the cap", async () => {
+    const t = Date.now();
+    for (const id of [1, 2, 3]) await recordProfileView(db, id, empty, new Date(t - id * 60_000));
+    expect(await evictStalePlayers(db, new Date(t), 2)).toBe(1);
+    expect((await db.select({ id: players.accountId }).from(players)).map((r) => r.id).sort()).toEqual([1, 2]);
+  });
+});
+
+describe("isWorthStoring", () => {
+  it("only stores accounts that plausibly exist", () => {
+    expect(isWorthStoring(empty)).toBe(false);
+    expect(isWorthStoring({ ...empty, history: [] })).toBe(false);
+    expect(isWorthStoring({ ...empty, history: [match(1)] })).toBe(true);
+    expect(isWorthStoring({ ...empty, profile: {} as never })).toBe(true);
   });
 });
 
