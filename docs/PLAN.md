@@ -1,6 +1,6 @@
 # Deadlook: plan (draft v0)
 
-Status: **draft, pending answers to the open questions below.** Research lives in `docs/research/`.
+Status: **draft, partly decided (see Decisions log).** Research lives in `docs/research/`.
 
 ## TLDR
 
@@ -15,6 +15,19 @@ Status: **draft, pending answers to the open questions below.** Research lives i
   - Honesty about coverage.
   - A *real* Deadlock occult-noir/Art Deco look (nobody does this).
   - Fast, web-first, few ads.
+
+## Decisions log
+
+- **2026-12-04, URL trick:**
+  - Lookalike/TLD-swap domains are in scope. They are **redirect-only** hosts, e.g. `steamcommunity.gg` → the main site.
+  - No domain is chosen yet, so the app must be **domain-agnostic**. A standalone redirect handler accepts `/(id|profiles|user)/x` (plus paste-paths) on any host and forwards to the canonical host, which comes from config.
+  - It never serves a form or login.
+- **2026-12-04, Scouting:**
+  - Show teammate/opponent data **as much as is available and safe to gather**.
+  - Benchmark against what competitors show, and fill their gaps.
+  - Respect opt-outs (403 / protected accounts).
+- **2026-12-04, Tooling:** GitHub Issues as the tracker. Agent config in `CLAUDE.md`.
+- **Pending:** stack choice (to be self-hosted on Linux).
 
 ## 1. What we can and can't do
 
@@ -51,7 +64,7 @@ Status: **draft, pending answers to the open questions below.** Research lives i
 
 1. **Phase 1 (zero risk):** our own domain accepts pasted paths. `deadlook.gg/steamcommunity.com/id/foo`, `deadlook.gg/id/foo`, `deadlook.gg/profiles/7656…` and `deadlook.gg/user/hj-qp` all resolve. Users insert `deadlook.gg/` in front of the URL.
 2. **Phase 1b:** a browser bookmarklet or extension button on Steam profiles.
-3. **Phase 2 (decide later):** a lookalike domain (`steamcommunity.<tld>`, or a one-letter variant) that only redirects.
+3. **Phase 2 (decided: yes, redirect-only):** a lookalike domain (`steamcommunity.<tld>`, or a one-letter variant) that only redirects.
    - Precedent: Leetify's `steamcommunity.gg`, `steamcommunity.rip`, `.ai`, `.ch`. Those are taken. Still open for Deadlock: UNKNOWN; we'd need to check availability.
    - Risks: phishing flags, Discord link filters, UDRP transfer to Valve. My recommendation: **don't register a typo-squat**. If we do anything, use a TLD swap that only ever redirects and never shows a form.
 
