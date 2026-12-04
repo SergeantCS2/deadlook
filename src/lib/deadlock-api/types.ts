@@ -127,6 +127,8 @@ export interface MatchPlayerRaw {
   level: number;
   player_match_outcome?: number;
   items: MatchItemEvent[];
+  /** Periodic stat snapshots; the last one holds end-of-match totals. */
+  stats?: { player_damage?: number; player_healing?: number }[];
 }
 
 export interface MatchMetadataRaw {

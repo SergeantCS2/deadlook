@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PlayerMatchHistoryEntry, PlayerRank, SteamProfile } from "../deadlock-api/types";
 import type { AccountId } from "../steam-id";
-import { playerMatches, players, rankSnapshots, schema } from "./schema";
+import { optOuts, playerMatches, players, rankSnapshots, schema } from "./schema";
 
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -58,6 +58,7 @@ export async function recordProfileView(db: Db, accountId: AccountId, obs: Playe
         lastViewedAt: now,
       },
     });
+  await db.delete(optOuts).where(eq(optOuts.accountId, accountId)); // viewable again: no longer opted out
   await storeObservation(db, accountId, obs, now);
 }
 
@@ -107,9 +108,17 @@ export async function storeObservation(db: Db, accountId: AccountId, obs: Player
   });
 }
 
-/** Opt-out (deadlock-api 403): remove everything we hold. Cascades to snapshots and matches. */
+/** Opt-out (deadlock-api 403): remove everything we hold (cascades) and remember the opt-out. */
 export async function purgePlayer(db: Db, accountId: AccountId) {
   await db.delete(players).where(eq(players.accountId, accountId));
+  await db.insert(optOuts).values({ accountId }).onConflictDoUpdate({ target: optOuts.accountId, set: { seenAt: new Date() } });
+}
+
+/** Of the given accounts, which have we seen opt out? */
+export async function findOptedOut(db: Db, accountIds: AccountId[]): Promise<Set<number>> {
+  if (accountIds.length === 0) return new Set();
+  const rows = await db.select({ id: optOuts.accountId }).from(optOuts).where(inArray(optOuts.accountId, accountIds));
+  return new Set(rows.map((r) => r.id));
 }
 
 /** Stop daily polling of tracked players nobody has viewed for `untrackAfterDays`. Returns count. */

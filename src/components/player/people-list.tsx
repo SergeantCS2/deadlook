@@ -9,13 +9,24 @@ export interface PersonStat {
   matches: number;
 }
 
-/** Teammates or opponents. Only players with a public profile are shown (opted-out accounts are omitted upstream). */
-export function PeopleList({ people, profiles, winLabel }: { people: PersonStat[]; profiles: Map<number, SteamProfile>; winLabel: string }) {
-  const visible = people.filter((p) => profiles.has(p.accountId));
-  if (visible.length === 0) return <Muted>No players on record.</Muted>;
+/** Teammates or opponents. The caller filters out hidden players and passes how many were hidden. */
+export function PeopleList({
+  people,
+  hiddenCount,
+  profiles,
+  winLabel,
+}: {
+  people: PersonStat[];
+  hiddenCount: number;
+  profiles: Map<number, SteamProfile>;
+  winLabel: string;
+}) {
+  const hiddenNote = hiddenCount > 0 && <Muted>{hiddenCount} player(s) without a public profile not shown.</Muted>;
+  if (people.length === 0) return <>{hiddenNote || <Muted>No players on record.</Muted>}</>;
   return (
+    <>
     <ul className="divide-y divide-brass/20 rounded border border-brass/40 text-sm">
-      {visible.map((p) => {
+      {people.map((p) => {
         const profile = profiles.get(p.accountId)!;
         return (
           <li key={p.accountId}>
@@ -32,5 +43,7 @@ export function PeopleList({ people, profiles, winLabel }: { people: PersonStat[
         );
       })}
     </ul>
+    {hiddenNote}
+    </>
   );
 }

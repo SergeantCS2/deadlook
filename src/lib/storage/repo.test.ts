@@ -6,6 +6,7 @@ import type { PlayerMatchHistoryEntry, PlayerRank } from "../deadlock-api/types"
 import {
   type Db,
   evictStalePlayers,
+  findOptedOut,
   untrackStalePlayers,
   isWorthStoring,
   getRankHistory,
@@ -159,6 +160,13 @@ describe("isWorthStoring", () => {
 });
 
 describe("purgePlayer", () => {
+  it("remembers the opt-out until the player is viewable again", async () => {
+    await purgePlayer(db, A);
+    expect(await findOptedOut(db, [A, 1])).toEqual(new Set([A]));
+    await recordProfileView(db, A, empty);
+    expect(await findOptedOut(db, [A])).toEqual(new Set());
+  });
+
   it("removes the player and all their stored data", async () => {
     await recordProfileView(db, A, { profile: null, rank: rank(72), history: [match(1)] });
     await purgePlayer(db, A);

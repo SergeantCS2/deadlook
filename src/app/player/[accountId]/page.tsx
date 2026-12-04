@@ -19,12 +19,12 @@ import {
   getSteamProfile,
   getSteamProfiles,
 } from "@/lib/data";
-import { DeadlockApiError } from "@/lib/deadlock-api/client";
+import type { Guarded } from "@/lib/deadlock-api/guard";
 import type { PlayerMatchHistoryEntry, PlayerRank, RankAsset } from "@/lib/deadlock-api/types";
 import { formatDate, formatMinutes, formatRegion, formatSouls, kda, winRate } from "@/lib/format";
 import { type AccountId, toSteamId64 } from "@/lib/steam-id";
 import { getDb } from "@/lib/storage/db";
-import { schedulePurge, scheduleProfileView } from "@/lib/storage/observe";
+import { knownOptOuts, schedulePurge, scheduleProfileView } from "@/lib/storage/observe";
 import { getRankHistory } from "@/lib/storage/repo";
 import { computeCoverage } from "@/lib/views/coverage";
 
@@ -38,9 +38,12 @@ export default function PlayerPage({ params }: PageProps<"/player/[accountId]">)
   );
 }
 
-const isProtected = (r: PromiseSettledResult<unknown>) =>
-  r.status === "rejected" && r.reason instanceof DeadlockApiError && r.reason.isProtected;
-const valueOf = <T,>(r: PromiseSettledResult<T>) => (r.status === "fulfilled" ? r.value : null);
+const isOptedOut = (r: PromiseSettledResult<Guarded<unknown>>) => r.status === "fulfilled" && r.value.optedOut;
+/** Data of a guarded read, or null when it failed (or, for secondary sections, opted out). */
+const dataOf = <T,>(r: PromiseSettledResult<Guarded<T>> | Guarded<T> | null): T | null => {
+  const g = r && "status" in r ? (r.status === "fulfilled" ? r.value : null) : r;
+  return g && !g.optedOut ? g.data : null;
+};
 
 async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params">) {
   const accountId: AccountId = Number((await params).accountId);
@@ -51,13 +54,13 @@ async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params
     getMatchHistory(accountId),
   ]);
   // CLAUDE.md: a 403 anywhere means the player opted out. Show nothing about them.
-  if ([profileR, rankR, historyR].some(isProtected)) {
+  if ([profileR, rankR, historyR].some(isOptedOut)) {
     schedulePurge(accountId);
     return <Muted>This player has opted out of public tracking.</Muted>;
   }
-  const profile = valueOf(profileR);
-  const rank = valueOf(rankR);
-  const history = valueOf(historyR);
+  const profile = dataOf(profileR);
+  const rank = dataOf(rankR);
+  const history = dataOf(historyR);
 
   // Demand-driven storage (PLAN §6): persisted after the response, humans viewing real accounts only.
   scheduleProfileView(accountId, { profile, rank, history }, (await headers()).get("user-agent"));
@@ -121,16 +124,27 @@ function RankLine({ rank, ranks }: { rank: PlayerRank | null; ranks: RankAsset[]
   return <span className="text-sm">{rankName(rank.rank, rank.subrank, ranks)}</span>;
 }
 
+/** Per-match badge after the match (tier = leading digits, subrank = last digit) and its change. */
+function RankChange({ badge, delta, ranks }: { badge: number | null; delta: number | null; ranks: RankAsset[] }) {
+  if (!badge) return <span className="text-parchment/40">—</span>;
+  return (
+    <span>
+      {rankName(Math.floor(badge / 10), badge % 10, ranks)}
+      {delta ? <span className={delta > 0 ? "text-win" : "text-blood"}> {delta > 0 ? `+${delta}` : delta}</span> : null}
+    </span>
+  );
+}
+
 const rankName = (tier: number, subrank: number, ranks: RankAsset[]) =>
   `${ranks.find((r) => r.tier === tier)?.name ?? `Tier ${tier}`} ${subrank}`;
 
 async function RegionLine({ accountId }: { accountId: AccountId }) {
-  const region = await getRegion(accountId).catch(() => null);
+  const region = dataOf(await getRegion(accountId).catch(() => null));
   return region?.region ? <span className="text-sm text-parchment/60">{formatRegion(region.region)}</span> : null;
 }
 
 async function CoverageSection({ accountId, history }: { accountId: AccountId; history: PlayerMatchHistoryEntry[] | null }) {
-  const ingest = await getIngestStatus(accountId).catch(() => null);
+  const ingest = dataOf(await getIngestStatus(accountId).catch(() => null));
   await connection(); // computeCoverage reads the current time: must run per request, not at prerender
   return <CoverageMeter coverage={computeCoverage(history, ingest)} />;
 }
@@ -159,7 +173,8 @@ async function RankHistorySection({ accountId }: { accountId: AccountId }) {
 }
 
 async function HeroesSection({ accountId }: { accountId: AccountId }) {
-  const [stats, heroes] = await Promise.all([getHeroStats(accountId).catch(() => null), getHeroes().catch(() => new Map())]);
+  const [statsG, heroes] = await Promise.all([getHeroStats(accountId).catch(() => null), getHeroes().catch(() => new Map())]);
+  const stats = dataOf(statsG);
   if (stats === null) return <Unavailable what="Hero stats" />;
   if (stats.length === 0) return <Muted>No hero stats yet.</Muted>;
   return <HeroTable stats={stats} heroes={heroes} />;
@@ -167,23 +182,38 @@ async function HeroesSection({ accountId }: { accountId: AccountId }) {
 
 const TOP_PEOPLE = 10;
 
-async function PeopleSection({ accountId, kind }: { accountId: AccountId; kind: "mates" | "enemies" }) {
-  let people: PersonStat[];
-  try {
-    people =
-      kind === "mates"
-        ? (await getMateStats(accountId)).map((m) => ({ accountId: m.mate_id, wins: m.wins, matches: m.matches_played }))
-        : (await getEnemyStats(accountId)).map((e) => ({ accountId: e.enemy_id, wins: e.wins, matches: e.matches_played }));
-  } catch {
-    return <Unavailable what={kind === "mates" ? "Teammates" : "Opponents"} />;
-  }
-  const top = people.sort((a, b) => b.matches - a.matches).slice(0, TOP_PEOPLE * 2); // headroom for hidden profiles
-  const profiles = await getSteamProfiles(top.map((p) => p.accountId)).catch(() => new Map());
+/** Loads teammates or opponents as PersonStat rows; null when unavailable. */
+const PEOPLE = {
+  mates: {
+    title: "Teammates",
+    winLabel: "together",
+    load: async (id: AccountId): Promise<PersonStat[] | null> =>
+      dataOf(await getMateStats(id).catch(() => null))?.map((m) => ({ accountId: m.mate_id, wins: m.wins, matches: m.matches_played })) ?? null,
+  },
+  enemies: {
+    title: "Opponents",
+    winLabel: "won vs",
+    load: async (id: AccountId): Promise<PersonStat[] | null> =>
+      dataOf(await getEnemyStats(id).catch(() => null))?.map((e) => ({ accountId: e.enemy_id, wins: e.wins, matches: e.matches_played })) ?? null,
+  },
+} as const;
+
+async function PeopleSection({ accountId, kind }: { accountId: AccountId; kind: keyof typeof PEOPLE }) {
+  const cfg = PEOPLE[kind];
+  const rows = await cfg.load(accountId);
+  if (rows === null) return <Unavailable what={cfg.title} />;
+  const top = rows.sort((a, b) => b.matches - a.matches).slice(0, TOP_PEOPLE * 2); // headroom for hidden profiles
+  const ids = top.map((p) => p.accountId);
+  const [profiles, optedOut] = await Promise.all([getSteamProfiles(ids).catch(() => null), knownOptOuts(ids)]);
+  if (profiles === null) return <Unavailable what={cfg.title} />;
+  // Only players with a public profile who haven't opted out are shown.
+  const visible = top.filter((p) => profiles.has(p.accountId) && !optedOut.has(p.accountId));
   return (
     <PeopleList
-      people={top.filter((p) => profiles.has(p.accountId)).slice(0, TOP_PEOPLE)}
+      people={visible.slice(0, TOP_PEOPLE)}
+      hiddenCount={top.length - visible.length}
       profiles={profiles}
-      winLabel={kind === "mates" ? "together" : "vs"}
+      winLabel={cfg.winLabel}
     />
   );
 }
@@ -199,7 +229,7 @@ async function Matches({ history }: { history: PlayerMatchHistoryEntry[] | null 
   if (history === null) return <Unavailable what="Match history" />;
   if (history.length === 0) return <Muted>No matches found yet.</Muted>;
 
-  const heroes = await getHeroes().catch(() => new Map());
+  const [heroes, ranks] = await Promise.all([getHeroes().catch(() => new Map()), getRankAssets().catch(() => [])]);
   const scored = history.filter((m) => m.player_match_outcome === WIN || m.player_match_outcome === LOSS);
   const wins = scored.filter((m) => m.player_match_outcome === WIN).length;
 
@@ -216,6 +246,7 @@ async function Matches({ history }: { history: PlayerMatchHistoryEntry[] | null 
             <th>Result</th>
             <th>K / D / A</th>
             <th>Souls</th>
+            <th>Rank</th>
             <th>Duration</th>
             <th>Date</th>
           </tr>
@@ -233,6 +264,9 @@ async function Matches({ history }: { history: PlayerMatchHistoryEntry[] | null 
                 <td className={outcome.className}>{outcome.label}</td>
                 <td>{kda(m.player_kills, m.player_deaths, m.player_assists)}</td>
                 <td>{formatSouls(m.net_worth)}</td>
+                <td>
+                  <RankChange badge={m.ranked_display_badge} delta={m.ranked_delta} ranks={ranks} />
+                </td>
                 <td>{formatMinutes(m.match_duration_s)}</td>
                 <td>{formatDate(m.start_time)}</td>
               </tr>

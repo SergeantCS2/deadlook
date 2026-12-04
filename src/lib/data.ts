@@ -2,6 +2,7 @@ import "server-only";
 import { cacheLife } from "next/cache";
 import { config } from "./config";
 import { createDeadlockApi } from "./deadlock-api/client";
+import { guardOptOut } from "./deadlock-api/guard";
 import type { SteamProfile } from "./deadlock-api/types";
 import type { AccountId } from "./steam-id";
 import { resolveVanity as resolveVanityRaw } from "./steam-id/resolve";
@@ -25,23 +26,24 @@ export async function getRankAssets() {
   return api.rankAssets();
 }
 
+// Player-scoped reads return Guarded<T>: { optedOut: true } for a deadlock-api 403 (see guard.ts).
+
 export async function getSteamProfile(accountId: AccountId) {
   "use cache";
   cacheLife("hours");
-  const [profile] = await api.steamProfiles([accountId]);
-  return profile ?? null;
+  return guardOptOut(api.steamProfiles([accountId]).then(([p]) => p ?? null));
 }
 
 export async function getRank(accountId: AccountId) {
   "use cache";
   cacheLife("minutes");
-  return api.rank(accountId);
+  return guardOptOut(api.rank(accountId));
 }
 
 export async function getMatchHistory(accountId: AccountId) {
   "use cache";
   cacheLife("minutes");
-  return api.matchHistory(accountId);
+  return guardOptOut(api.matchHistory(accountId));
 }
 
 export async function searchPlayers(query: string) {
@@ -73,32 +75,32 @@ export async function getSteamProfiles(accountIds: AccountId[]) {
 
 export async function getHeroStats(accountId: AccountId) {
   "use cache";
-  cacheLife("minutes");
-  return api.heroStats(accountId);
+  cacheLife("hours"); // expensive analytics queries upstream
+  return guardOptOut(api.heroStats(accountId));
 }
 
 export async function getMateStats(accountId: AccountId) {
   "use cache";
-  cacheLife("minutes");
-  return api.mateStats(accountId);
+  cacheLife("hours"); // expensive analytics queries upstream
+  return guardOptOut(api.mateStats(accountId));
 }
 
 export async function getEnemyStats(accountId: AccountId) {
   "use cache";
-  cacheLife("minutes");
-  return api.enemyStats(accountId);
+  cacheLife("hours"); // expensive analytics queries upstream
+  return guardOptOut(api.enemyStats(accountId));
 }
 
 export async function getRegion(accountId: AccountId) {
   "use cache";
   cacheLife("days");
-  return api.region(accountId);
+  return guardOptOut(api.region(accountId));
 }
 
 export async function getIngestStatus(accountId: AccountId) {
   "use cache";
   cacheLife("minutes");
-  return api.ingestStatus(accountId);
+  return guardOptOut(api.ingestStatus(accountId));
 }
 
 /** Match page data, trimmed to a compact view before caching (raw metadata is ~1.3 MB). */
@@ -108,7 +110,7 @@ export async function getMatch(matchId: number) {
   return toMatchView(await api.matchMetadata(matchId));
 }
 
-/** Purchasable items only, trimmed to what the UI shows. */
+/** Purchasable items only, trimmed to names (all the UI shows so far). */
 export async function getItems() {
   "use cache";
   cacheLife("days");
@@ -116,6 +118,6 @@ export async function getItems() {
   return new Map(
     items
       .filter((i) => i.type === "upgrade")
-      .map((i) => [i.id, { name: i.name, slot: i.item_slot_type ?? null, image: i.shop_image_small_webp ?? i.image_webp ?? null }]),
+      .map((i) => [i.id, { name: i.name }]),
   );
 }

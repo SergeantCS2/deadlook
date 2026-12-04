@@ -30,7 +30,7 @@ export function proxy(request: NextRequest) {
     return new NextResponse("Player not found", { status: 404 });
   }
   const match = /^\/match\/([^/]+)\/?$/.exec(pathname);
-  if (isCanonicalHost && match && !/^[1-9]\d{0,15}$/.test(match[1])) {
+  if (isCanonicalHost && match && !/^[1-9]\d{0,14}$/.test(match[1])) {
     return new NextResponse("Match not found", { status: 404 });
   }
 

@@ -15,6 +15,7 @@ const player = (slot: number, team: number, items: [number, number][] = []) => (
   last_hits: 10,
   denies: 1,
   level: 20,
+  stats: [{ player_damage: 100 }, { player_damage: 5400 }],
   items: items.map(([item_id, sold_time_s], i) => ({ game_time_s: i, item_id, sold_time_s })),
 });
 
@@ -38,6 +39,7 @@ describe("toMatchView", () => {
     expect(v.teams[1].map((p) => p.accountId)).toEqual([103]);
     expect(v.teams[0][1].finalItemIds).toEqual([5, 7]);
     expect(v.averageBadge).toEqual([70, null]);
+    expect(v.teams[0][0].heroDamage).toBe(5400);
   });
 });
 
@@ -46,6 +48,9 @@ describe("computeCoverage", () => {
   const h = (start_time: number) => ({ start_time }) as PlayerMatchHistoryEntry;
   const ingest = (active: boolean) => ({ active, friend_active: false, prioritized: false }) as IngestStatus;
 
+  it("reports unknown when history failed to load", () => {
+    expect(computeCoverage(null, null, now).level).toBe("unknown");
+  });
   it("reports none without matches", () => {
     expect(computeCoverage([], null, now).level).toBe("none");
   });

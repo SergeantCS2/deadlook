@@ -20,6 +20,8 @@ export interface MatchPlayerView {
   lastHits: number;
   denies: number;
   level: number;
+  /** Hero damage dealt (end-of-match total), null when the metadata lacks stat snapshots. */
+  heroDamage: number | null;
   /** Items held at match end (bought and never sold), in purchase order. */
   finalItemIds: number[];
 }
@@ -39,6 +41,7 @@ export function toMatchView(raw: MatchMetadataRaw): MatchView {
       lastHits: p.last_hits,
       denies: p.denies,
       level: p.level,
+      heroDamage: p.stats?.at(-1)?.player_damage ?? null,
       finalItemIds: [...new Set(p.items.filter((i) => i.sold_time_s === 0).map((i) => i.item_id))],
     });
   }

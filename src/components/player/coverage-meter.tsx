@@ -7,6 +7,7 @@ const LABEL: Record<Coverage["level"], string> = {
   partial: "Partial — we only have matches the community data pipeline happened to find.",
   stale: "Stale — no new matches found in over 30 days.",
   none: "No matches on record yet.",
+  unknown: "Unknown — match history couldn't be loaded right now.",
 };
 
 export function CoverageMeter({ coverage }: { coverage: Coverage }) {
