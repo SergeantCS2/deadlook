@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/* Draft tokens from docs/research/04-art-direction-and-legal.md. Barebones for now; polish later. */
+@theme {
+  --color-noir: #0f1412;
+  --color-smoke: #26302b;
+  --color-verdigris: #3e5c50;
+  --color-parchment: #ede3cc;
+  --color-ink: #1b1a17;
+  --color-amber: #e08a2e;
+  --color-amber-glow: #f2b45a;
+  --color-sapphire: #2f6fa8;
+  --color-brass: #b08d57;
+  --color-blood: #8e2a22;
+  --color-win: #5e7f3a;
+  --font-display: var(--font-display-face);
+  --font-sans: var(--font-body-face);
+}
+
+body {
+  background: var(--color-noir);
+  color: var(--color-parchment);
+}

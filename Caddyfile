@@ -1,0 +1,10 @@
+# Replace example domains once chosen. The app itself 301s every non-canonical host
+# (lookalike / TLD-swap redirect domains) to CANONICAL_ORIGIN, so they just proxy to it.
+deadlook.example {
+	reverse_proxy app:3000
+}
+
+# Redirect-only lookalike domains: add each one here.
+# steamcommunity.example {
+# 	reverse_proxy app:3000
+# }

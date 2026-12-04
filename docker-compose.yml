@@ -1,0 +1,38 @@
+# Production-ish stack for a Linux host: app + Postgres + Valkey behind Caddy.
+# Postgres/Valkey are provisioned now; the app starts using them with the storage layer (docs/PLAN.md §6).
+services:
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://deadlook:${POSTGRES_PASSWORD}@postgres:5432/deadlook
+      VALKEY_URL: redis://valkey:6379
+    depends_on: [postgres, valkey]
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: deadlook
+      POSTGRES_DB: deadlook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  caddy_data:
