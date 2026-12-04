@@ -1,0 +1,1 @@
+ALTER TABLE "players" ADD COLUMN "ever_tracked" boolean DEFAULT false NOT NULL;

@@ -9,6 +9,8 @@ export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 export const STORAGE_POLICY = {
   /** Untracked players are evicted after this many days without a profile view. */
   evictAfterDays: 90,
+  /** Tracked players unviewed this long stop being polled daily (rank history is kept). */
+  untrackAfterDays: 180,
   /** Profile views at which a player becomes tracked (kept + daily rank snapshots). */
   trackAtViews: 2,
   /** Repeat views within this window count once (dedupes double renders and refresh spam). */
@@ -52,6 +54,7 @@ export async function recordProfileView(db: Db, accountId: AccountId, obs: Playe
         avatar: sql`coalesce(excluded.avatar, ${players.avatar})`,
         viewCount: sql`${players.viewCount} + ${newVisit}`,
         tracked: sql`${players.tracked} or ${players.viewCount} + ${newVisit} >= ${STORAGE_POLICY.trackAtViews}`,
+        everTracked: sql`${players.everTracked} or ${players.tracked} or ${players.viewCount} + ${newVisit} >= ${STORAGE_POLICY.trackAtViews}`,
         lastViewedAt: now,
       },
     });
@@ -104,26 +107,48 @@ export async function purgePlayer(db: Db, accountId: AccountId) {
   await db.delete(players).where(eq(players.accountId, accountId));
 }
 
-/** Delete untracked players not viewed within the eviction window. Returns the number evicted. */
+/** Stop daily polling of tracked players nobody has viewed for `untrackAfterDays`. Returns count. */
+export async function untrackStalePlayers(db: Db, now = new Date()) {
+  const cutoff = new Date(now.getTime() - STORAGE_POLICY.untrackAfterDays * DAY_MS);
+  const rows = await db
+    .update(players)
+    .set({ tracked: false })
+    .where(and(eq(players.tracked, true), lt(players.lastViewedAt, cutoff)))
+    .returning({ accountId: players.accountId });
+  return rows.length;
+}
+
+/**
+ * Eviction for untracked players unviewed within `evictAfterDays`, plus the hard cap.
+ *  - never tracked: the player and all their data are deleted
+ *  - formerly tracked: match summaries are deleted; the slim player row and rank history are kept
+ */
 export async function evictStalePlayers(db: Db, now = new Date(), maxUntracked = STORAGE_POLICY.maxUntrackedPlayers) {
   const cutoff = new Date(now.getTime() - STORAGE_POLICY.evictAfterDays * DAY_MS);
-  const stale = await db
+  const stale = and(eq(players.tracked, false), lt(players.lastViewedAt, cutoff));
+
+  const deleted = await db
     .delete(players)
-    .where(and(eq(players.tracked, false), lt(players.lastViewedAt, cutoff)))
+    .where(and(stale, eq(players.everTracked, false)))
     .returning({ accountId: players.accountId });
 
-  // Hard cap: keep only the most recently viewed untracked players.
+  const formerIds = (
+    await db.select({ accountId: players.accountId }).from(players).where(and(stale, eq(players.everTracked, true)))
+  ).map((r) => r.accountId);
+  if (formerIds.length) await db.delete(playerMatches).where(inArray(playerMatches.accountId, formerIds));
+
+  // Hard cap: keep only the most recently viewed never-tracked players.
   const overCapIds = (
     await db
       .select({ accountId: players.accountId })
       .from(players)
-      .where(eq(players.tracked, false))
+      .where(and(eq(players.tracked, false), eq(players.everTracked, false)))
       .orderBy(desc(players.lastViewedAt))
       .offset(maxUntracked)
   ).map((r) => r.accountId);
   if (overCapIds.length) await db.delete(players).where(inArray(players.accountId, overCapIds));
 
-  return stale.length + overCapIds.length;
+  return { deleted: deleted.length + overCapIds.length, matchesTrimmedFor: formerIds.length };
 }
 
 export async function listTrackedPlayers(db: Db) {

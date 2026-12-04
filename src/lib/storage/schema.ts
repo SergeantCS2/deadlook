@@ -11,6 +11,8 @@ export const players = pgTable(
     viewCount: integer("view_count").notNull().default(0),
     /** Tracked = kept indefinitely and rank-snapshotted daily (2+ views). */
     tracked: boolean("tracked").notNull().default(false),
+    /** Once tracked, rank history is kept forever even after untracking (decision 2026-12-04). */
+    everTracked: boolean("ever_tracked").notNull().default(false),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
     lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }).notNull().defaultNow(),
   },

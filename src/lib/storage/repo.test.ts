@@ -6,6 +6,7 @@ import type { PlayerMatchHistoryEntry, PlayerRank } from "../deadlock-api/types"
 import {
   type Db,
   evictStalePlayers,
+  untrackStalePlayers,
   isWorthStoring,
   getRankHistory,
   listTrackedPlayers,
@@ -104,9 +105,33 @@ describe("evictStalePlayers", () => {
     await recordProfileView(db, 2, empty, old); // 2nd visit an hour later: tracked
     await recordProfileView(db, 3, empty, new Date(now.getTime() - 10 * DAY));
 
-    expect(await evictStalePlayers(db, now)).toBe(1);
+    expect(await evictStalePlayers(db, now)).toEqual({ deleted: 1, matchesTrimmedFor: 0 });
     expect((await db.select({ id: players.accountId }).from(players)).map((r) => r.id).sort()).toEqual([2, 3]);
     expect(await db.select().from(playerMatches)).toHaveLength(0);
+  });
+});
+
+describe("untracking", () => {
+  it("untracks after 180 days unviewed, then trims matches but keeps rank history", async () => {
+    const now = Date.now();
+    const old = now - 200 * DAY;
+    await recordProfileView(db, A, { profile: null, rank: rank(72), history: [match(1)] }, new Date(old - 3_600_000));
+    await recordProfileView(db, A, empty, new Date(old)); // tracked
+    expect(await untrackStalePlayers(db, new Date(now))).toBe(1);
+    expect(await evictStalePlayers(db, new Date(now))).toEqual({ deleted: 0, matchesTrimmedFor: 1 });
+    expect((await db.select().from(players))[0]).toMatchObject({ tracked: false, everTracked: true });
+    expect(await db.select().from(playerMatches)).toHaveLength(0);
+    expect((await getRankHistory(db, A)).map((r) => r.badge)).toEqual([72]);
+  });
+
+  it("re-tracks a formerly tracked player on their next visit", async () => {
+    const now = Date.now();
+    const old = now - 200 * DAY;
+    await recordProfileView(db, A, empty, new Date(old - 3_600_000));
+    await recordProfileView(db, A, empty, new Date(old));
+    await untrackStalePlayers(db, new Date(now));
+    await recordProfileView(db, A, empty, new Date(now));
+    expect((await db.select().from(players))[0].tracked).toBe(true);
   });
 });
 
@@ -114,7 +139,7 @@ describe("hard cap", () => {
   it("evicts the least recently viewed untracked players beyond the cap", async () => {
     const t = Date.now();
     for (const id of [1, 2, 3]) await recordProfileView(db, id, empty, new Date(t - id * 60_000));
-    expect(await evictStalePlayers(db, new Date(t), 2)).toBe(1);
+    expect((await evictStalePlayers(db, new Date(t), 2)).deleted).toBe(1);
     expect((await db.select({ id: players.accountId }).from(players)).map((r) => r.id).sort()).toEqual([1, 2]);
   });
 });

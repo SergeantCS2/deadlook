@@ -38,6 +38,7 @@ Status: **decided for v1 scaffolding.** Research lives in `docs/research/`. Labe
 | 2026-12-04 | **Database:** Postgres from day one, with a **demand-driven storage policy** (§6) to avoid bloat. |
 | 2026-12-04 | **Next step:** scaffold + TDD resolver + deadlock-api client + barebones profile. (Done, PR #2.) |
 | 2026-12-04 | **Storage thresholds:** evict untracked players after **90 days** unviewed; a player becomes **tracked at 2+ profile views** (kept, rank snapshotted daily). |
+| 2026-12-04 | **Storage details:**<br>• A "view" counts once per 30 min; bots/link previews and nonexistent accounts are ignored.<br>• Tracked players unviewed for **180 days** are untracked, but their **rank history is kept forever** (their match rows are trimmed).<br>• Tracked players get **rank + match summaries daily**.<br>• One-off views store the full returned match history (evicted after 90 days / by the cap).<br>• Never-tracked players have a hard cap (`STORAGE_MAX_UNTRACKED_PLAYERS`, default 200k, LRU). |
 | 2026-12-04 | **Process:** Claude sets technical priority; asks on product/brand/scope decisions. Technical order: storage layer → profile depth (heroes, scouting, coverage, match page) → breadth (leaderboards, tier lists, builds, live) → theme polish. |
 
 ## 1. What we can and can't do
@@ -132,7 +133,7 @@ Principle: **store only what someone asked for. deadlock-api stays the system of
 | Full match metadata (scoreboard, builds) | **Not stored.** Fetched on demand and cached in Valkey with a TTL | Hours | Valkey memory cap with LRU eviction |
 | Analytics, tier lists, leaderboards | Never in Postgres | Valkey TTL 10–60 min | Small |
 
-- **"Tracked"** means a player looked up at least 2 times, or (later) a claimed profile.
+- **"Tracked"** means 2+ visits at least 30 min apart, or (later) a claimed profile. Tracked players unviewed for 180 days revert to untracked; rank history is kept.
 - **Opt-outs:** a 403 from deadlock-api means we purge any stored data for that account.
 - **Ops:** monitor disk with a nightly eviction job and a hard row cap.
 

@@ -1,6 +1,7 @@
 /**
  * Background worker (docs/PLAN.md §6): applies migrations, then daily at WORKER_RUN_HOUR_UTC (default 04:00)
- *  - evicts untracked players unviewed for 90 days, and enforces the untracked-row cap
+ *  - untracks players unviewed for 180 days (rank history kept), evicts untracked players unviewed
+ *    for 90 days, and enforces the untracked-row cap
  *  - snapshots rank + match summaries for tracked players (purging any that opted out)
  * Run: `npm run worker` (needs DATABASE_URL). `--once` runs a single pass and exits.
  */
@@ -17,6 +18,7 @@ import {
   listTrackedPlayers,
   purgePlayer,
   storeObservation,
+  untrackStalePlayers,
 } from "../lib/storage/repo";
 import { schema } from "../lib/storage/schema";
 
@@ -50,7 +52,9 @@ export function msUntilNextRun(now: Date, hourUtc = RUN_HOUR_UTC) {
 
 async function dailyPass(db: Db) {
   const api = createDeadlockApi({ baseUrl: config.deadlockApiBase, apiKey: config.deadlockApiKey });
-  log("evicted", await evictStalePlayers(db), "players (stale or over cap)");
+  log("untracked", await untrackStalePlayers(db), "players unviewed for 180 days");
+  const evicted = await evictStalePlayers(db);
+  log(`evicted ${evicted.deleted} players; trimmed matches for ${evicted.matchesTrimmedFor} formerly tracked`);
 
   const tracked = (await listTrackedPlayers(db)).map((p) => p.accountId);
   let ok = 0;
