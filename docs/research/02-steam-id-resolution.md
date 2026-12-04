@@ -70,7 +70,7 @@ Live-verified redirects (2026-12-04), PROVEN:
 
 `cs2.ac` used to advertise this and is now for sale, so these shortcuts can die.
 
-**How it works (INFERRED):** register the lookalike domain, then add a catch-all route `/(id|profiles|user)/x` that sends a 301 to `yoursite/profile/x`.
+**How it works (INFERRED):** register the lookalike domain, then add a catch-all route `/(id|profiles|user)/x` that sends a 301 to `<site>/player/x`.
 
 **Risks:**
 - Steam-lookalike domains are a major phishing vector (Netcraft, Zscaler, Malwarebytes 2026). PROVEN

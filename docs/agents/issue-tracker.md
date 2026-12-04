@@ -2,6 +2,8 @@
 
 Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
 
+> In Claude Code cloud sessions, `gh issue` / `gh pr` and GraphQL are refused: use the REST equivalents shown under **Repo specifics** at the bottom.
+
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.

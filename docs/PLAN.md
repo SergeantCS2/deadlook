@@ -1,72 +1,80 @@
-# Deadlook: plan (draft v0)
+# Deadlook: plan (draft v1)
 
-Status: **draft, partly decided (see Decisions log).** Research lives in `docs/research/`.
+Status: **draft, partly decided.** Research lives in `docs/research/`. Labels: PROVEN / INFERRED / UNKNOWN.
 
 ## TLDR
 
-- **What we're building:** a Deadlock player tracker where you paste *anything* that points to a Steam account and land on a themed profile page.
-- **Data:** the community **deadlock-api.com** (free, open source, no official Valve API exists). The **Steam Web API** handles vanity URLs and profile summaries.
-- **Hard limits we inherit:**
-  - Match history is only as complete as deadlock-api's coverage (bot friendship or salt uploads).
-  - Rank/MMR is only what Valve exposes per match.
-  - Players who opted out return 403.
+- **What it is:** a Deadlock player tracker. Paste *anything* that points to a Steam account, or hit a redirect-only lookalike Steam domain, and land on a themed profile.
+- **Data sources:**
+  - The community **deadlock-api.com**: free and open source. No official Valve API exists (PROVEN).
+  - The **Steam Web API**: vanity names and profile summaries.
+- **Limits we inherit:**
+  - Match history is only as complete as deadlock-api's coverage.
+  - Rank is only what Valve exposes per match.
+  - Opted-out players return 403.
 - **Our edge:**
-  - Best-in-class search input.
-  - Honesty about coverage.
-  - A *real* Deadlock occult-noir/Art Deco look (nobody does this).
+  - The best search input.
+  - Honesty about how much data we have.
+  - Fuller teammate/opponent scouting, within safe limits.
+  - A *real* Deadlock occult-noir Art Deco look; nobody else does this (PROVEN from competitor CSS).
   - Fast, web-first, few ads.
+- **Domain-agnostic:** no domain is chosen yet, so the canonical host is a config value (`CANONICAL_HOST`). Below, `<site>` means that host.
 
 ## Decisions log
 
-- **2026-12-04, URL trick:**
-  - Lookalike/TLD-swap domains are in scope. They are **redirect-only** hosts, e.g. `steamcommunity.gg` → the main site.
-  - No domain is chosen yet, so the app must be **domain-agnostic**. A standalone redirect handler accepts `/(id|profiles|user)/x` (plus paste-paths) on any host and forwards to the canonical host, which comes from config.
-  - It never serves a form or login.
-- **2026-12-04, Scouting:**
-  - Show teammate/opponent data **as much as is available and safe to gather**.
-  - Benchmark against what competitors show, and fill their gaps.
-  - Respect opt-outs (403 / protected accounts).
-- **2026-12-04, Tooling:** GitHub Issues as the tracker. Agent config in `CLAUDE.md`.
-- **Pending:** stack choice (to be self-hosted on Linux).
+| Date | Decision |
+|---|---|
+| 2026-12-04 | **URL trick:** lookalike and TLD-swap Steam domains (e.g. `steamcommunity.gg`, or one-letter variants) are in scope as **redirect-only** hosts that forward to `<site>`. Design a standalone redirect handler that works on any host. |
+| 2026-12-04 | **Scouting:** show teammate/opponent data "as much as is available, as much as we can gather safely". Benchmark against competitors, fill their gaps, respect opt-outs. |
+| 2026-12-04 | **Hosting:** self-hosted on Linux. |
+| 2026-12-04 | **Tooling:** GitHub Issues as the issue tracker; agent config in `CLAUDE.md`. |
+| pending | Stack (see §2). |
 
 ## 1. What we can and can't do
 
 | Want | Feasible? | Notes |
 |---|---|---|
-| Resolve every Steam ID format | **Yes** | Mostly offline math. Vanity names need the Steam API or the XML fallback |
-| Search by display name | **Yes, fuzzy** | deadlock-api `steam-search`. Show candidates, since names aren't unique |
-| Profile and current rank | **Yes** | `/v1/players/{id}/rank`, plus the badge on each match |
-| Full match history | **Partial** | Stored history only, unless the player is bot-friended or salts were ingested. Refetch is limited to 1–5 per hour |
-| Match detail (scoreboard, builds, damage) | **Yes when the API has the metadata** | Older matches may have been removed by Valve |
-| Rank history graph | **Yes, from match entries** | `ranked_display_badge` + `ranked_delta` per match. Snapshotting to our own DB makes it richer |
-| Hero tier lists, item stats | **Yes** | `/v1/analytics/*` |
-| Leaderboards | **Yes** | Hourly. Mapping a name to an account is ambiguous |
-| Live games | **Probably** | `/v1/matches/active` |
-| True hidden MMR | **No** | Only estimates are possible |
-| Teammate history Valve hid in-game | **Technically yes (mate-stats)** | Ethically sensitive; Valve removed it on purpose |
-| Lookalike Steam domain redirect | **Possible, risky** | See section 3 |
-| Our own GC bot pipeline | **Not for MVP** | Fragile, risks Valve action |
+| Resolve every Steam ID format | **Yes** | Mostly offline math. Vanity names need the Steam API or the XML fallback (`research/02`) |
+| Search by display name | **Yes, fuzzy** | deadlock-api `steam-search`. Show candidates |
+| Profile + current rank | **Yes** | `/v1/players/{id}/rank`, plus the badge on each match |
+| Full match history | **Partial** | Stored history only, unless the player is bot-friended or salts were ingested. Refetch is 1–5/h |
+| Match detail | **When metadata exists** | Older matches may have been removed by Valve |
+| Rank history graph | **Yes** | From the per-match badge/delta. Richer with our own snapshots |
+| Teammate/opponent stats | **Yes** | `mate-stats`, `enemy-stats`, plus 12-player scoreboards in match metadata |
+| Tier lists, items, leaderboards | **Yes** | `/v1/analytics/*`. The leaderboard maps names to accounts ambiguously |
+| True hidden MMR | **No** | An estimate at best |
+| Lookalike-domain redirect | **Yes (decided)** | Risks are listed in `research/02` §domain-swap. Mitigations in §3 |
+| Our own Valve game-coordinator bots | **Not for MVP** | Fragile and risks Valve action |
 
-## 2. Proposed architecture (to be confirmed)
+## 2. Stack: pros and cons (decision pending)
 
-- **Frontend and server:** Next.js (App Router, React Server Components) + TypeScript + Tailwind. SSR profile pages for SEO and link previews. Deploy on Vercel or Cloudflare.
-  - Alternative: TanStack Start, which is what deadlock-api's own site uses.
-- **Resolver package (`/lib/steam-id`):** a pure TypeScript module, fully unit-tested (TDD), that parses input into a typed result such as `{kind:'accountId', A}`, `{kind:'vanity', name}` or `{kind:'search', q}`.
-- **Data layer:** a typed deadlock-api client generated from its OpenAPI spec (they publish clients) behind our own thin service.
-- **Cache:** Redis/KV cache with per-endpoint TTLs (rank 5 min, history 2 min, assets 24 h, analytics 1 h).
-- **Database (phase 2):** Postgres for:
-  - rank snapshots over time (our moat for history graphs)
-  - a resolver cache (vanity name → A)
-  - "claimed" profiles via Steam OpenID login
-- **Keys:** a deadlock-api API key (Patreon or sponsorship) and a Steam Web API key, both server-side only.
+The shared baseline whichever framework wins: TypeScript, Tailwind, a Postgres + Redis/Valkey cache, everything in Docker Compose on a Linux VPS behind Caddy (automatic HTTPS for the main host *and* the redirect domains).
 
-## 3. The "URL trick", staged by risk
+| | **Next.js (App Router)** | **TanStack Start** | **Astro + islands** | **SvelteKit** |
+|---|---|---|---|---|
+| Server rendering (SEO, link previews) | Yes | Yes | Yes (best for mostly-static pages) | Yes |
+| Self-host on Linux | Fine via `next start` / standalone Docker. Some features (image optimisation, ISR cache) behave differently off Vercel and need config | Plain Node/Vite server; nothing tied to one host | Node adapter; simple | Node adapter; simple |
+| Ecosystem / hiring | Largest | Small but growing (deadlock-api's own site uses it) | Medium | Medium |
+| Data fetching | Server Components; powerful but the caching rules are complex | Type-safe routes and loaders, explicit and predictable | Per-page fetch; weaker for app-like interactivity | Clean `load()` functions |
+| Interactive UI (filters, charts, live) | Strong | Strong (React) | Fine only in islands | Strong |
+| Learning curve / footguns | Higher (RSC boundaries, caching) | Moderate (newer, still churning) | Low | Low–moderate |
+| Long-term risk | Steered by Vercel | Pre-/early-1.0 churn risk | Stable | Stable |
 
-1. **Phase 1 (zero risk):** our own domain accepts pasted paths. `deadlook.gg/steamcommunity.com/id/foo`, `deadlook.gg/id/foo`, `deadlook.gg/profiles/7656…` and `deadlook.gg/user/hj-qp` all resolve. Users insert `deadlook.gg/` in front of the URL.
-2. **Phase 1b:** a browser bookmarklet or extension button on Steam profiles.
-3. **Phase 2 (decided: yes, redirect-only):** a lookalike domain (`steamcommunity.<tld>`, or a one-letter variant) that only redirects.
-   - Precedent: Leetify's `steamcommunity.gg`, `steamcommunity.rip`, `.ai`, `.ch`. Those are taken. Still open for Deadlock: UNKNOWN; we'd need to check availability.
-   - Risks: phishing flags, Discord link filters, UDRP transfer to Valve. My recommendation: **don't register a typo-squat**. If we do anything, use a TLD swap that only ever redirects and never shows a form.
+**My recommendation:** Next.js in standalone Docker mode. It has the biggest ecosystem for charts and tables and good server rendering for profile previews, and it runs fine on Linux once we skip the Vercel-only extras. If you prefer predictable, less magic data loading, TanStack Start is the runner-up. Either way, the **resolver and data client are framework-free TypeScript packages**, so the framework choice stays reversible.
+
+**Redirect hosts:** a tiny separate service (or just a Caddy rule plus a small handler). It parses `/(id|profiles|user)/x` and paste-paths, then sends a 301 to `<site>/player/...`. Being standalone means any number of lookalike domains can point at it.
+
+## 3. URL trick design
+
+1. **Paste-path on `<site>`:** `<site>/steamcommunity.com/id/foo`, `<site>/id/foo`, `<site>/profiles/7656…` and `<site>/user/hj-qp` all resolve.
+2. **Redirect-only lookalike hosts (decided):** any domain pointed at the redirect service forwards to `<site>`. Domains are still to be picked and checked for availability.
+   - Precedent: Leetify (`steamcommunity.gg`) and others for CS2; `.gg`, `.rip`, `.ai` and `.ch` are taken (PROVEN).
+   - Mitigations:
+     - Never serve HTML, forms or a login on those hosts; send a 301 only.
+     - Publish a `security.txt` and an About-page note listing our official domains.
+     - Prefer TLD swaps over one-letter typos.
+   - Pushback: one-letter *typos* of `steamcommunity.com` look like phishing domains to Safe Browsing and Discord filters and are the easiest UDRP transfers for Valve. They stay in scope per your decision, but I'd buy TLD swaps first and treat typos as expendable.
+3. **Later:** a bookmarklet or browser extension button on Steam profiles.
 
 ## 4. Theme direction
 
@@ -75,52 +83,48 @@ Status: **draft, partly decided (see Decisions log).** Research lives in `docs/r
   - match = case file
   - home/leaderboard = tabloid front page
   - hero = tarot card
-- **Assets:** Google Fonts lookalikes only (no game fonts). Hero and item art through deadlock-api's asset bucket, plus a "not affiliated with Valve" disclaimer.
-- Tokens are drafted in `docs/research/04-art-direction-and-legal.md`. Next step: a clickable visual prototype.
+- **Assets:** Google Fonts lookalikes only. Hero and item art via deadlock-api's asset bucket. Disclaimer in the footer.
+- Tokens: `research/04`. **Next step:** a clickable visual prototype.
 
 ## 5. Proposed MVP scope
 
-1. Search box and resolver (all formats + name search) → `/player/{accountId}`.
+1. Search box and resolver (all formats + name search) → `<site>/player/{accountId}`.
 2. Profile page:
    - header: avatar, name, rank badge, region
-   - summary stats
+   - stats
    - hero breakdown
    - recent matches
-   - a coverage meter
-3. Match page (case file): full scoreboard, builds, damage.
-4. Path-paste URL trick.
-5. Themed design system, responsive, with Open Graph images for shared links.
+   - teammates/opponents
+   - coverage meter
+3. Match page (case file): 12-player scoreboard, builds, damage.
+4. Paste-path URL trick and the redirect service.
+5. Themed design system, responsive, Open Graph images.
 
 **Later:**
-- rank history from snapshots
+- rank history snapshots
 - leaderboards
-- hero tier lists
+- tier lists
 - live games
-- claimed profiles
+- claimed profiles (Steam OpenID login)
 - Discord bot
-- browser extension
+- extension
 
 ## 6. Open questions
 
-Answers go here or in chat.
-
 **Product**
-1. Who is it for: casual players checking themselves, or teammate/opponent scouting? This decides how prominent mate-stats is.
-2. Should teammate/opponent lookup exist at all, given Valve hid it in-game?
-3. Must-haves for v1 beyond search, profile and match: leaderboards? tier lists? builds?
-4. Should we ever show our own MMR estimate, or only Valve's badge?
-5. Monetisation: none, ads, Patreon, or premium? (This affects how safe it is to use Valve assets.)
+1. Must-haves for v1 beyond search, profile, match and scouting: leaderboards? tier lists? builds?
+2. Should we show our own MMR estimate, or only Valve's badge?
+3. Monetisation: none, ads, Patreon, or premium? (This affects how safe it is to use Valve assets.)
+4. Do you want a deeper scouting benchmark? Several competitor sites blocked our fetches (`research/03`). A manual look, or screenshots from you, would fill those gaps.
 
-**Brand and legal**
-6. Keep "Deadlook" despite the moderate trademark-confusion risk? Do you already own a domain (deadlook.gg / .com)?
-7. URL trick: path-paste only, or do you want a lookalike domain despite the risks?
-8. How literal should the theming be: subtle deco accents, or full newspaper/tarot/case-file immersion?
+**Brand / legal**
+5. Keep the name "Deadlook" despite the moderate trademark-confusion risk (`research/04`)?
+6. How literal should the theming be: subtle deco accents, or full newspaper/tarot/case-file immersion?
 
-**Tech and ops**
-9. Stack: are you OK with Next.js + TypeScript + Tailwind, or do you have a preference? Hosting budget and provider?
-10. Will you fund deadlock-api (Patreon or sponsor) for a key, and can you get a Steam Web API key (needs a $5+ account)?
-11. Should we build our own DB snapshots (Postgres) from day one, or start stateless (cache only)?
-12. Issue tracker for the agent skills (`setup-matt-pocock-skills`): GitHub Issues (recommended) or local markdown? And CLAUDE.md or AGENTS.md?
+**Tech / ops**
+7. Stack: Next.js, TanStack Start, or another (see §2)?
+8. Will you fund deadlock-api (Patreon or sponsor) for an API key? Can you get a Steam Web API key? (Reportedly needs a non-limited account, i.e. $5 spent; INFERRED.)
+9. Run Postgres snapshots from day one, or start with cache only?
 
 **Process**
-13. Your involvement: should I build a visual prototype next, or start the resolver library (TDD) first?
+10. Next step: a visual prototype first, or the resolver library (TDD) first?
