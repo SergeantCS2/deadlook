@@ -54,7 +54,7 @@ Status: **decided for v1 scaffolding.** Research lives in `docs/research/`. Labe
 | Lookalike-domain redirect | **Yes (decided)** | Risks are listed in `research/02` §domain-swap. Mitigations in §3 |
 | Our own Valve game-coordinator bots | **Not for MVP** | Fragile and risks Valve action |
 
-## 2. Stack: pros and cons (decision pending)
+## 2. Stack: pros and cons (decided: Next.js)
 
 The shared baseline whichever framework wins: TypeScript, Tailwind, a Postgres + Redis/Valkey cache, everything in Docker Compose on a Linux VPS behind Caddy (automatic HTTPS for the main host *and* the redirect domains).
 
