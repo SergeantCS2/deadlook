@@ -89,6 +89,11 @@ describe("storeObservation", () => {
     expect((await getRankHistory(db, A)).map((r) => r.badge)).toEqual([72, 73]);
   });
 
+  it("does not duplicate snapshots under concurrent writers", async () => {
+    await Promise.all([1, 2, 3].map(() => storeObservation(db, A, { ...empty, rank: rank(0) })));
+    expect(await getRankHistory(db, A)).toHaveLength(1);
+  });
+
   it("dedupes match summaries", async () => {
     await storeObservation(db, A, { ...empty, history: [match(1), match(2)] });
     await storeObservation(db, A, { ...empty, history: [match(2), match(3)] });

@@ -1,5 +1,12 @@
 import type {
+  EnemyStat,
   HeroAsset,
+  IngestStatus,
+  ItemAsset,
+  MatchMetadataRaw,
+  MateStat,
+  PlayerHeroStats,
+  PlayerRegion,
   PlayerMatchHistoryEntry,
   PlayerRank,
   RankAsset,
@@ -46,7 +53,15 @@ export function createDeadlockApi({ baseUrl, apiKey, fetchImpl = fetch }: Deadlo
       get<Required<PlayerRank>[]>("/v1/players/rank", { account_ids: accountIds.join(",") }),
     matchHistory: (accountId: number) =>
       get<PlayerMatchHistoryEntry[]>(`/v1/players/${accountId}/match-history`),
+    heroStats: (accountId: number) =>
+      get<PlayerHeroStats[]>("/v1/players/hero-stats", { account_ids: String(accountId) }),
+    mateStats: (accountId: number) => get<MateStat[]>(`/v1/players/${accountId}/mate-stats`),
+    enemyStats: (accountId: number) => get<EnemyStat[]>(`/v1/players/${accountId}/enemy-stats`),
+    region: (accountId: number) => get<PlayerRegion>(`/v1/players/${accountId}/region`),
+    ingestStatus: (accountId: number) => get<IngestStatus>(`/v1/players/${accountId}/ingest-status`),
+    matchMetadata: (matchId: number) => get<MatchMetadataRaw>(`/v1/matches/${matchId}/metadata`),
     heroes: () => get<HeroAsset[]>("/v1/assets/heroes"),
+    items: () => get<ItemAsset[]>("/v1/assets/items"),
     rankAssets: () => get<RankAsset[]>("/v1/assets/ranks"),
   };
 }
