@@ -63,3 +63,96 @@ export interface RankAsset {
   color: string;
   images: Partial<Record<string, string>>;
 }
+
+export interface PlayerHeroStats {
+  account_id: number;
+  hero_id: number;
+  matches_played: number;
+  wins: number;
+  last_played: number;
+  time_played: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  networth_per_min?: number;
+  damage_per_min?: number;
+  accuracy?: number;
+}
+
+export interface MateStat {
+  mate_id: number;
+  wins: number;
+  matches_played: number;
+  matches: number[];
+}
+
+export interface EnemyStat {
+  enemy_id: number;
+  wins: number;
+  matches_played: number;
+  matches: number[];
+}
+
+export interface PlayerRegion {
+  account_id: number;
+  region: string | null;
+}
+
+export interface IngestStatus {
+  account_id: number;
+  active: boolean;
+  friend_active: boolean;
+  prioritized: boolean;
+  last_upload_at: string | null;
+  window_days: number;
+}
+
+export interface MatchItemEvent {
+  game_time_s: number;
+  item_id: number;
+  sold_time_s: number;
+}
+
+export interface MatchPlayerRaw {
+  account_id: number;
+  player_slot: number;
+  team: number;
+  hero_id: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  net_worth: number;
+  last_hits: number;
+  denies: number;
+  level: number;
+  player_match_outcome?: number;
+  items: MatchItemEvent[];
+  /** Periodic stat snapshots; the last one holds end-of-match totals. */
+  stats?: { player_damage?: number; player_healing?: number }[];
+}
+
+export interface MatchMetadataRaw {
+  match_info: {
+    match_id: number;
+    start_time: number;
+    duration_s: number;
+    winning_team: number;
+    game_mode: number;
+    match_mode: number;
+    not_scored?: boolean;
+    average_badge_team0: number | null;
+    average_badge_team1: number | null;
+    players: MatchPlayerRaw[];
+  };
+}
+
+export interface ItemAsset {
+  id: number;
+  name: string;
+  type: string;
+  item_slot_type?: string;
+  item_tier?: number;
+  shop_image_small_webp?: string;
+  shop_image_webp?: string;
+  image_webp?: string;
+}

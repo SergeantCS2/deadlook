@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PlayerMatchHistoryEntry, PlayerRank, SteamProfile } from "../deadlock-api/types";
 import type { AccountId } from "../steam-id";
-import { playerMatches, players, rankSnapshots, schema } from "./schema";
+import { optOuts, playerMatches, players, rankSnapshots, schema } from "./schema";
 
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -58,53 +58,67 @@ export async function recordProfileView(db: Db, accountId: AccountId, obs: Playe
         lastViewedAt: now,
       },
     });
+  await db.delete(optOuts).where(eq(optOuts.accountId, accountId)); // viewable again: no longer opted out
   await storeObservation(db, accountId, obs, now);
 }
 
 /** Persist rank (only on change) and match summaries. Used by profile views and the snapshot job. */
 export async function storeObservation(db: Db, accountId: AccountId, obs: PlayerObservation, now = new Date()) {
-  if (obs.rank) {
-    const [last] = await db
-      .select({ badge: rankSnapshots.badge })
-      .from(rankSnapshots)
-      .where(eq(rankSnapshots.accountId, accountId))
-      .orderBy(desc(rankSnapshots.capturedAt))
-      .limit(1);
-    if (!last || last.badge !== obs.rank.badge) {
-      await db
-        .insert(rankSnapshots)
-        .values({ accountId, capturedAt: now, badge: obs.rank.badge, rank: obs.rank.rank, subrank: obs.rank.subrank })
+  // Per-player advisory lock: concurrent writers (double renders, page view + worker) must not
+  // both pass the "rank changed?" check and insert duplicate snapshots.
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${accountId})`);
+    if (obs.rank) {
+      const [last] = await tx
+        .select({ badge: rankSnapshots.badge })
+        .from(rankSnapshots)
+        .where(eq(rankSnapshots.accountId, accountId))
+        .orderBy(desc(rankSnapshots.capturedAt))
+        .limit(1);
+      if (!last || last.badge !== obs.rank.badge) {
+        await tx
+          .insert(rankSnapshots)
+          .values({ accountId, capturedAt: now, badge: obs.rank.badge, rank: obs.rank.rank, subrank: obs.rank.subrank })
+          .onConflictDoNothing();
+      }
+    }
+
+    if (obs.history?.length) {
+      await tx
+        .insert(playerMatches)
+        .values(
+          obs.history.map((m) => ({
+            accountId,
+            matchId: m.match_id,
+            startTime: new Date(m.start_time * 1000),
+            heroId: m.hero_id,
+            outcome: m.player_match_outcome,
+            kills: m.player_kills,
+            deaths: m.player_deaths,
+            assists: m.player_assists,
+            netWorth: m.net_worth,
+            lastHits: m.last_hits,
+            durationS: m.match_duration_s,
+            rankedBadge: m.ranked_display_badge,
+            rankedDelta: m.ranked_delta,
+          })),
+        )
         .onConflictDoNothing();
     }
-  }
-
-  if (obs.history?.length) {
-    await db
-      .insert(playerMatches)
-      .values(
-        obs.history.map((m) => ({
-          accountId,
-          matchId: m.match_id,
-          startTime: new Date(m.start_time * 1000),
-          heroId: m.hero_id,
-          outcome: m.player_match_outcome,
-          kills: m.player_kills,
-          deaths: m.player_deaths,
-          assists: m.player_assists,
-          netWorth: m.net_worth,
-          lastHits: m.last_hits,
-          durationS: m.match_duration_s,
-          rankedBadge: m.ranked_display_badge,
-          rankedDelta: m.ranked_delta,
-        })),
-      )
-      .onConflictDoNothing();
-  }
+  });
 }
 
-/** Opt-out (deadlock-api 403): remove everything we hold. Cascades to snapshots and matches. */
+/** Opt-out (deadlock-api 403): remove everything we hold (cascades) and remember the opt-out. */
 export async function purgePlayer(db: Db, accountId: AccountId) {
   await db.delete(players).where(eq(players.accountId, accountId));
+  await db.insert(optOuts).values({ accountId }).onConflictDoUpdate({ target: optOuts.accountId, set: { seenAt: new Date() } });
+}
+
+/** Of the given accounts, which have we seen opt out? */
+export async function findOptedOut(db: Db, accountIds: AccountId[]): Promise<Set<number>> {
+  if (accountIds.length === 0) return new Set();
+  const rows = await db.select({ id: optOuts.accountId }).from(optOuts).where(inArray(optOuts.accountId, accountIds));
+  return new Set(rows.map((r) => r.id));
 }
 
 /** Stop daily polling of tracked players nobody has viewed for `untrackAfterDays`. Returns count. */

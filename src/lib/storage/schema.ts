@@ -57,4 +57,14 @@ export const playerMatches = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.matchId] }), index("player_matches_time_idx").on(t.accountId, t.startTime)],
 );
 
-export const schema = { players, rankSnapshots, playerMatches };
+/**
+ * Accounts seen returning deadlock-api 403 (opted out). Kept as a local safety net so they are hidden
+ * from teammate lists and scoreboards even if an upstream batch endpoint still returns them.
+ * Cleared when the account is viewable again.
+ */
+export const optOuts = pgTable("opt_outs", {
+  accountId: bigint("account_id", { mode: "number" }).primaryKey(),
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const schema = { players, rankSnapshots, playerMatches, optOuts };

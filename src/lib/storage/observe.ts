@@ -2,9 +2,9 @@ import "server-only";
 import { after } from "next/server";
 import type { AccountId } from "../steam-id";
 import { getDb } from "./db";
-import { isWorthStoring, type PlayerObservation, purgePlayer, recordProfileView } from "./repo";
+import { findOptedOut, isWorthStoring, type PlayerObservation, purgePlayer, recordProfileView } from "./repo";
 
-// Page-facing storage hooks. All work runs after the response; failures are logged, never shown.
+// Page-facing storage hooks. Writes run after the response; failures are logged, never shown.
 
 const BOT_UA = /bot|crawl|spider|slurp|preview|facebookexternalhit|discord|embedly|curl|wget|python|headless/i;
 
@@ -15,9 +15,16 @@ export function scheduleProfileView(accountId: AccountId, obs: PlayerObservation
   after(() => recordProfileView(db, accountId, obs).catch((e) => console.error("recordProfileView failed", accountId, e)));
 }
 
-/** Opt-out (deadlock-api 403): remove everything we hold about the account. */
+/** Opt-out (deadlock-api 403): remove everything we hold about the account and remember it. */
 export function schedulePurge(accountId: AccountId) {
   const db = getDb();
   if (!db) return;
   after(() => purgePlayer(db, accountId).catch((e) => console.error("purge failed", accountId, e)));
+}
+
+/** Accounts we have seen opt out (empty without a database). Used to hide them from lists and scoreboards. */
+export async function knownOptOuts(accountIds: AccountId[]): Promise<Set<number>> {
+  const db = getDb();
+  if (!db) return new Set();
+  return findOptedOut(db, accountIds).catch(() => new Set<number>());
 }

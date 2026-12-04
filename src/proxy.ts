@@ -24,10 +24,14 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(target, isCanonicalHost ? 307 : 301);
   }
 
-  // Reject invalid player ids with a real 404 (notFound() inside a streamed page would return 200).
+  // Reject invalid ids with a real 404 (notFound() inside a streamed page would return 200).
   const player = /^\/player\/([^/]+)\/?$/.exec(pathname);
   if (isCanonicalHost && player && !(/^\d{1,10}$/.test(player[1]) && isValidAccountId(Number(player[1])))) {
     return new NextResponse("Player not found", { status: 404 });
+  }
+  const match = /^\/match\/([^/]+)\/?$/.exec(pathname);
+  if (isCanonicalHost && match && !/^[1-9]\d{0,14}$/.test(match[1])) {
+    return new NextResponse("Match not found", { status: 404 });
   }
 
   if (!isCanonicalHost) {
