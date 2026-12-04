@@ -41,10 +41,13 @@ export function createDeadlockApi({ baseUrl, apiKey, fetchImpl = fetch }: Deadlo
     steamSearch: (query: string, limit = 10) =>
       get<SteamProfile[]>("/v1/players/steam-search", { search_query: query, limit }),
     rank: (accountId: number) => get<PlayerRank>(`/v1/players/${accountId}/rank`),
+    /** Batch ranks (opted-out accounts are omitted from the result). */
+    ranks: (accountIds: number[]) =>
+      get<Required<PlayerRank>[]>("/v1/players/rank", { account_ids: accountIds.join(",") }),
     matchHistory: (accountId: number) =>
       get<PlayerMatchHistoryEntry[]>(`/v1/players/${accountId}/match-history`),
     heroes: () => get<HeroAsset[]>("/v1/assets/heroes"),
-    ranks: () => get<RankAsset[]>("/v1/assets/ranks"),
+    rankAssets: () => get<RankAsset[]>("/v1/assets/ranks"),
   };
 }
 

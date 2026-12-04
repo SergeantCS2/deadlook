@@ -36,7 +36,9 @@ Status: **decided for v1 scaffolding.** Research lives in `docs/research/`. Labe
 | 2026-12-04 | **Theme:** balanced. Deco frames, palette and type, with signature motifs (case-file match, tarot heroes). Data stays scannable. Applied after barebones v1. |
 | 2026-12-04 | **Keys:** both a deadlock-api key and a Steam Web API key will come later as secrets (`DEADLOCK_API_KEY`, `STEAM_WEB_API_KEY`). Everything must work keyless: deadlock-api without a key, Steam XML fallback for vanity URLs. |
 | 2026-12-04 | **Database:** Postgres from day one, with a **demand-driven storage policy** (§6) to avoid bloat. |
-| 2026-12-04 | **Next step:** scaffold + TDD resolver + deadlock-api client + barebones profile. |
+| 2026-12-04 | **Next step:** scaffold + TDD resolver + deadlock-api client + barebones profile. (Done, PR #2.) |
+| 2026-12-04 | **Storage thresholds:** evict untracked players after **90 days** unviewed; a player becomes **tracked at 2+ profile views** (kept, rank snapshotted daily). |
+| 2026-12-04 | **Process:** Claude sets technical priority; asks on product/brand/scope decisions. Technical order: storage layer → profile depth (heroes, scouting, coverage, match page) → breadth (leaderboards, tier lists, builds, live) → theme polish. |
 
 ## 1. What we can and can't do
 
@@ -130,7 +132,7 @@ Principle: **store only what someone asked for. deadlock-api stays the system of
 | Full match metadata (scoreboard, builds) | **Not stored.** Fetched on demand and cached in Valkey with a TTL | Hours | Valkey memory cap with LRU eviction |
 | Analytics, tier lists, leaderboards | Never in Postgres | Valkey TTL 10–60 min | Small |
 
-- **"Tracked"** means a player looked up at least K times, or (later) a claimed profile.
+- **"Tracked"** means a player looked up at least 2 times, or (later) a claimed profile.
 - **Opt-outs:** a 403 from deadlock-api means we purge any stored data for that account.
 - **Ops:** monitor disk with a nightly eviction job and a hard row cap.
 
@@ -139,4 +141,3 @@ Principle: **store only what someone asked for. deadlock-api stays the system of
 **Product**
 1. Do you want a deeper scouting benchmark? Several competitor sites blocked our fetches (`research/03`). A manual look, or screenshots from you, would fill those gaps.
 
-2. Storage thresholds: how many days of inactivity before we evict a player (default 90)? How many lookups count as "tracked" (default 3)?

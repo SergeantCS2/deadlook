@@ -1,8 +1,11 @@
+import { after } from "next/server";
 import { Suspense } from "react";
-import { getHeroes, getMatchHistory, getRank, getRanks, getSteamProfile } from "@/lib/data";
+import { getHeroes, getMatchHistory, getRank, getRankAssets, getSteamProfile } from "@/lib/data";
 import { DeadlockApiError } from "@/lib/deadlock-api/client";
 import type { PlayerMatchHistoryEntry, PlayerRank, RankAsset } from "@/lib/deadlock-api/types";
 import { toSteamId64, type AccountId } from "@/lib/steam-id";
+import { getDb } from "@/lib/storage/db";
+import { purgePlayer, recordProfileView } from "@/lib/storage/repo";
 
 // Invalid ids are rejected with a real 404 in src/proxy.ts, before streaming starts.
 
@@ -22,7 +25,9 @@ async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params
 
   const results = await Promise.allSettled([getSteamProfile(accountId), getRank(accountId), getMatchHistory(accountId)]);
   // CLAUDE.md: a 403 anywhere means the player opted out. Show nothing about them.
+  const db = getDb();
   if (results.some(isProtected)) {
+    if (db) after(() => purgePlayer(db, accountId).catch((e) => console.error("purge failed", accountId, e)));
     return <p className="text-parchment/60">This player has opted out of public tracking.</p>;
   }
   const [profile, rank, history] = results.map((r) => (r.status === "fulfilled" ? r.value : null)) as [
@@ -30,6 +35,14 @@ async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params
     PlayerRank | null,
     PlayerMatchHistoryEntry[] | null,
   ];
+  // Demand-driven storage (PLAN §6): persist after the response is sent, never blocking the page.
+  if (db) {
+    after(() =>
+      recordProfileView(db, accountId, { profile, rank, history }).catch((e) =>
+        console.error("recordProfileView failed", accountId, e),
+      ),
+    );
+  }
 
   return (
     <div className="flex flex-col gap-8">
@@ -46,7 +59,7 @@ async function Player({ params }: Pick<PageProps<"/player/[accountId]">, "params
           >
             Steam profile
           </a>
-          <RankLine rank={rank} ranks={await getRanks().catch(() => [])} />
+          <RankLine rank={rank} ranks={await getRankAssets().catch(() => [])} />
         </div>
       </section>
 

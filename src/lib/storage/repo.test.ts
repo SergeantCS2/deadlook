@@ -1,0 +1,120 @@
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { PlayerMatchHistoryEntry, PlayerRank } from "../deadlock-api/types";
+import {
+  type Db,
+  evictStalePlayers,
+  getRankHistory,
+  listTrackedPlayers,
+  purgePlayer,
+  recordProfileView,
+  storeObservation,
+} from "./repo";
+import { playerMatches, players, schema } from "./schema";
+
+const A = 22202;
+const DAY = 86_400_000;
+const rank = (badge: number): PlayerRank => ({ badge, rank: Math.floor(badge / 10), subrank: badge % 10, last_match: null });
+const match = (match_id: number): PlayerMatchHistoryEntry => ({
+  account_id: A,
+  match_id,
+  hero_id: 1,
+  hero_level: 30,
+  start_time: 1_790_000_000 + match_id,
+  game_mode: 1,
+  match_mode: 1,
+  player_team: 0,
+  player_kills: 5,
+  player_deaths: 3,
+  player_assists: 7,
+  denies: 0,
+  net_worth: 30000,
+  last_hits: 120,
+  abandoned_time_s: 0,
+  match_duration_s: 1800,
+  match_result: 0,
+  player_match_outcome: 1,
+  ranked_display_badge: 72,
+  ranked_delta: 1,
+});
+
+let db: Db;
+
+beforeEach(async () => {
+  const d = drizzle(new PGlite(), { schema });
+  await migrate(d, { migrationsFolder: "./drizzle" });
+  db = d as unknown as Db;
+});
+
+const empty = { profile: null, rank: null, history: null };
+
+describe("recordProfileView", () => {
+  it("creates the player untracked on first view, tracked from the 2nd visit", async () => {
+    const t = Date.now();
+    await recordProfileView(db, A, empty, new Date(t));
+    expect((await db.select().from(players))[0]).toMatchObject({ viewCount: 1, tracked: false });
+    await recordProfileView(db, A, empty, new Date(t + 31 * 60_000));
+    expect((await db.select().from(players))[0]).toMatchObject({ viewCount: 2, tracked: true });
+    expect(await listTrackedPlayers(db)).toEqual([{ accountId: A }]);
+  });
+
+  it("counts repeat views within 30 minutes once", async () => {
+    const t = Date.now();
+    await recordProfileView(db, A, empty, new Date(t));
+    await recordProfileView(db, A, empty, new Date(t + 1000));
+    await recordProfileView(db, A, empty, new Date(t + 29 * 60_000));
+    expect((await db.select().from(players))[0]).toMatchObject({ viewCount: 1, tracked: false });
+  });
+
+  it("keeps the last known name when a later fetch has no profile", async () => {
+    const profile = { personaname: "Rabscuttle", avatarmedium: "a.jpg" } as never;
+    await recordProfileView(db, A, { ...empty, profile });
+    await recordProfileView(db, A, empty);
+    expect((await db.select().from(players))[0].personaname).toBe("Rabscuttle");
+  });
+});
+
+describe("storeObservation", () => {
+  beforeEach(() => recordProfileView(db, A, empty));
+
+  it("writes a rank snapshot only when the badge changes", async () => {
+    const t = Date.now();
+    await storeObservation(db, A, { ...empty, rank: rank(72) }, new Date(t));
+    await storeObservation(db, A, { ...empty, rank: rank(72) }, new Date(t + 1000));
+    await storeObservation(db, A, { ...empty, rank: rank(73) }, new Date(t + 2000));
+    expect((await getRankHistory(db, A)).map((r) => r.badge)).toEqual([72, 73]);
+  });
+
+  it("dedupes match summaries", async () => {
+    await storeObservation(db, A, { ...empty, history: [match(1), match(2)] });
+    await storeObservation(db, A, { ...empty, history: [match(2), match(3)] });
+    expect(await db.select().from(playerMatches)).toHaveLength(3);
+  });
+});
+
+describe("evictStalePlayers", () => {
+  it("evicts untracked players unviewed for 90+ days, with their data, keeping tracked ones", async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 91 * DAY);
+    await recordProfileView(db, 1, { ...empty, history: [match(1)] }, old);
+    await recordProfileView(db, 2, empty, new Date(old.getTime() - 60 * 60_000));
+    await recordProfileView(db, 2, empty, old); // 2nd visit an hour later: tracked
+    await recordProfileView(db, 3, empty, new Date(now.getTime() - 10 * DAY));
+
+    expect(await evictStalePlayers(db, now)).toBe(1);
+    expect((await db.select({ id: players.accountId }).from(players)).map((r) => r.id).sort()).toEqual([2, 3]);
+    expect(await db.select().from(playerMatches)).toHaveLength(0);
+  });
+});
+
+describe("purgePlayer", () => {
+  it("removes the player and all their stored data", async () => {
+    await recordProfileView(db, A, { profile: null, rank: rank(72), history: [match(1)] });
+    await purgePlayer(db, A);
+    expect(await db.select().from(players)).toHaveLength(0);
+    expect(await db.select().from(playerMatches)).toHaveLength(0);
+    expect(await getRankHistory(db, A)).toHaveLength(0);
+  });
+});

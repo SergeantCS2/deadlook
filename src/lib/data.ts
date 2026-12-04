@@ -17,10 +17,10 @@ export async function getHeroes() {
   return new Map(heroes.map((h) => [h.id, h]));
 }
 
-export async function getRanks() {
+export async function getRankAssets() {
   "use cache";
   cacheLife("days");
-  return api.ranks();
+  return api.rankAssets();
 }
 
 export async function getSteamProfile(accountId: AccountId) {

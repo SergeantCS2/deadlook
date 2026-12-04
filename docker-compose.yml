@@ -1,5 +1,5 @@
 # Production-ish stack for a Linux host: app + Postgres + Valkey behind Caddy.
-# Postgres/Valkey are provisioned now; the app starts using them with the storage layer (docs/PLAN.md §6).
+# Postgres holds demand-driven storage (docs/PLAN.md §6). Valkey is provisioned for a later shared cache.
 services:
   app:
     build: .
@@ -8,6 +8,18 @@ services:
       DATABASE_URL: postgres://deadlook:${POSTGRES_PASSWORD}@postgres:5432/deadlook
       VALKEY_URL: redis://valkey:6379
     depends_on: [postgres, valkey]
+    restart: unless-stopped
+
+  # Applies DB migrations on start, then runs the daily eviction + tracked-player snapshot pass.
+  worker:
+    build:
+      context: .
+      target: build
+    command: ["npm", "run", "worker"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://deadlook:${POSTGRES_PASSWORD}@postgres:5432/deadlook
+    depends_on: [postgres]
     restart: unless-stopped
 
   postgres:
